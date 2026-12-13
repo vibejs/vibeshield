@@ -12,6 +12,15 @@ describe("createMemoryWindow", () => {
     expect(window.hit("a", 101)).toMatchObject({ allowed: true, remaining: 0 });
   });
 
+  it("forgets keys that have been idle for a whole window", () => {
+    const window = createMemoryWindow({ limit: 1, windowMs: 100 });
+    for (let i = 0; i < 50; i++) window.hit(`k${i}`, 0);
+    window.hit("live", 90);
+    expect(window.size()).toBe(51);
+    window.hit("live", 150);
+    expect(window.size()).toBe(1);
+  });
+
   it("rejects a limit or window that is not a positive integer", () => {
     expect(() => createMemoryWindow({ limit: 0, windowMs: 10 })).toThrow(
       expect.objectContaining({ code: SHIELD_INVALID_CONFIG }),

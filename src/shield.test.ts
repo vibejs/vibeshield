@@ -66,11 +66,21 @@ it("keys anonymous requests and can skip security headers", async () => {
   const blank = await shield(request({ "x-forwarded-for": "   " }), next);
   expect(blank.status).toBe(429);
   const named = createShield({ limit: 1, windowMs: 60_000, headers: false });
-  const forwarded = await named(request({ "x-forwarded-for": " 10.0.0.1, 10.0.0.2" }), next);
-  expect(forwarded.status).toBe(200);
-  const again = await named(request({ "x-forwarded-for": "10.0.0.1" }), next);
+  const withIp = (ip: unknown) => Object.assign(request(), { ip });
+  expect((await named(withIp("10.0.0.1"), next)).status).toBe(200);
+  expect((await named(withIp("10.0.0.2"), next)).status).toBe(200);
+  const again = await named(withIp("10.0.0.1"), next);
   expect(again.status).toBe(429);
   expect(again.headers.get("content-security-policy")).toBeNull();
+  expect((await named(withIp(""), next)).status).toBe(200);
+  expect((await named(withIp(42), next)).status).toBe(429);
+});
+
+it("ignores x-forwarded-for, which the client controls", async () => {
+  const shield = createShield({ limit: 1, windowMs: 60_000, headers: false });
+  const next = async () => new Response("ok");
+  expect((await shield(request({ "x-forwarded-for": "1.1.1.1" }), next)).status).toBe(200);
+  expect((await shield(request({ "x-forwarded-for": "2.2.2.2" }), next)).status).toBe(429);
 });
 
 it("answers 429 through a vibe.js server", async () => {
