@@ -16,6 +16,8 @@ export function createMemoryWindow(options: {
   readonly windowMs: number;
 }): {
   hit(key: string, now: number): WindowDecision;
+  /** Keys held in memory. */
+  size(): number;
 } {
   if (!Number.isInteger(options.limit) || options.limit < 1) {
     throw new ShieldError(SHIELD_INVALID_CONFIG, "limit must be a positive integer.");
@@ -24,9 +26,16 @@ export function createMemoryWindow(options: {
     throw new ShieldError(SHIELD_INVALID_CONFIG, "windowMs must be a positive integer.");
   }
   const hits = new Map<string, number[]>();
+  let swept = Number.NEGATIVE_INFINITY;
   return {
+    size: () => hits.size,
     hit(key, now) {
       const from = now - options.windowMs;
+      // Drops idle keys at most once per window, so memory follows the active keys only.
+      if (now - swept >= options.windowMs) {
+        swept = now;
+        for (const [name, times] of hits) if (times[times.length - 1] <= from) hits.delete(name);
+      }
       const recent = (hits.get(key) ?? []).filter((at) => at > from);
       if (recent.length >= options.limit) {
         hits.set(key, recent);
