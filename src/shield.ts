@@ -13,7 +13,10 @@ export interface ShieldOptions {
   readonly limit: number;
   /** Window length in milliseconds. */
   readonly windowMs: number;
-  /** Bucket key. The default is the first `x-forwarded-for` address, or `anonymous`. */
+  /**
+   * Bucket key. The default is the socket address that srvx (the vibe.js server) puts on
+   * `req.ip`, or `anonymous`. Behind a proxy, pass a key that reads the address your proxy sets.
+   */
   readonly key?: (req: Request) => string;
   /** Security headers added to every response. `false` adds none. */
   readonly headers?: SecurityHeaderOptions | false;
@@ -21,12 +24,10 @@ export interface ShieldOptions {
   readonly now?: () => number;
 }
 
+// Never `x-forwarded-for`: without a trusted proxy the client writes it and picks its own bucket.
 function defaultKey(req: Request): string {
-  const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded === null) return "anonymous";
-  const key = forwarded.split(",")[0].trim();
-  if (key === "") return "anonymous";
-  return key;
+  const ip = (req as { ip?: unknown }).ip;
+  return typeof ip === "string" && ip !== "" ? ip : "anonymous";
 }
 
 function applyHeaders(
