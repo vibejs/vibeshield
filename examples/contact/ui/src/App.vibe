@@ -25,7 +25,8 @@ async function send() {
 <template>
   <main>
     <h1>Contact</h1>
-    <form @submit.prevent="send">
+    <p v-if="topics && !topics.ok" role="alert">{{ topics.error.code }}</p>
+    <form v-else @submit.prevent="send">
       <label>
         Topic
         <select v-model="topic" required>
