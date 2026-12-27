@@ -1,3 +1,4 @@
+import { clientOf, connectionKey } from "./client.ts";
 import { SHIELD_RATE_LIMITED } from "./errors.ts";
 import { securityHeaders, type SecurityHeaderOptions } from "./headers.ts";
 import { createMemoryWindow } from "./window.ts";
@@ -14,20 +15,15 @@ export interface ShieldOptions {
   /** Window length in milliseconds. */
   readonly windowMs: number;
   /**
-   * Bucket key. The default is the socket address that srvx (the vibe.js server) puts on
-   * `req.ip`, or `anonymous`. Behind a proxy, pass a key that reads the address your proxy sets.
+   * Who sent the request; `undefined` does not limit it. The default is the address of the
+   * connection. A call inside the process has none. Behind a proxy, read the address that your
+   * proxy sets. An IPv6 address counts as its /64 network.
    */
-  readonly key?: (req: Request) => string;
+  readonly key?: (req: Request) => string | undefined;
   /** Security headers added to every response. `false` adds none. */
   readonly headers?: SecurityHeaderOptions | false;
   /** Clock for tests. Defaults to `Date.now`. */
   readonly now?: () => number;
-}
-
-// Never `x-forwarded-for`: without a trusted proxy the client writes it and picks its own bucket.
-function defaultKey(req: Request): string {
-  const ip = (req as { ip?: unknown }).ip;
-  return typeof ip === "string" && ip !== "" ? ip : "anonymous";
 }
 
 function applyHeaders(
@@ -67,12 +63,13 @@ function limited(decision: { retryAfterMs: number; limit: number }): Response {
  */
 export function createShield(options: ShieldOptions): ShieldMiddleware {
   const window = createMemoryWindow({ limit: options.limit, windowMs: options.windowMs });
-  const keyFn = options.key ?? defaultKey;
+  const key = options.key ?? connectionKey();
   const now = options.now ?? Date.now;
   const headers = options.headers === false ? {} : securityHeaders(options.headers);
   return async (req, next) => {
-    const decision = window.hit(keyFn(req), now());
-    if (!decision.allowed) {
+    const client = key(req);
+    const decision = client === undefined ? undefined : window.hit(clientOf(client), now());
+    if (decision && !decision.allowed) {
       const response = limited(decision);
       applyHeaders(response.headers, headers, false);
       return response;
@@ -80,8 +77,10 @@ export function createShield(options: ShieldOptions): ShieldMiddleware {
     const response = await next();
     const copy = new Response(response.body, response);
     applyHeaders(copy.headers, headers, true);
-    copy.headers.set("ratelimit-limit", String(decision.limit));
-    copy.headers.set("ratelimit-remaining", String(decision.remaining));
+    if (decision) {
+      copy.headers.set("ratelimit-limit", String(decision.limit));
+      copy.headers.set("ratelimit-remaining", String(decision.remaining));
+    }
     return copy;
   };
 }
