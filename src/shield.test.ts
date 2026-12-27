@@ -3,9 +3,9 @@ import { VibeFactory } from "@usevibejs/server";
 import { defineContract, get } from "@usevibejs/contract";
 import * as v from "valibot";
 import { afterEach, expect, it, vi } from "vitest";
-import { SHIELD_RATE_LIMITED } from "./errors.ts";
+import { SHIELD_INVALID_CONFIG, SHIELD_RATE_LIMITED } from "./errors.ts";
 import { createShield } from "./shield.ts";
-import { SHIELD_INVALID_CONFIG, ShieldError } from "./index.ts";
+import { createMemoryStore, type ShieldStore } from "./store.ts";
 
 const ping = defineContract("/ping", {
   get: get("/", { response: v.object({ ok: v.literal(true) }) }),
@@ -24,6 +24,7 @@ class AppModule {}
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 function request(headers?: RequestInit["headers"]): Request {
@@ -31,11 +32,10 @@ function request(headers?: RequestInit["headers"]): Request {
 }
 
 it("limits one key and leaves another key alone", async () => {
-  let now = 0;
+  vi.useFakeTimers({ now: 0 });
   const shield = createShield({
     limit: 1,
     windowMs: 1000,
-    now: () => now,
     key: (req) => req.headers.get("x-user") ?? "anonymous",
     headers: { frameOptions: "SAMEORIGIN" },
   });
@@ -56,7 +56,7 @@ it("limits one key and leaves another key alone", async () => {
   const other = await shield(request({ "x-user": "b" }), handler);
   expect(other.status).toBe(200);
   expect(handler).toHaveBeenCalledTimes(2);
-  now = 1000;
+  vi.setSystemTime(1000);
   const again = await shield(request({ "x-user": "a" }), handler);
   expect(again.status).toBe(200);
 });
@@ -115,6 +115,28 @@ it("counts the address of the connection, and warns when a proxy may be in front
   await app.close();
 });
 
+it("shares a limit between instances that share a store", async () => {
+  const memory = createMemoryStore();
+  // A store on the network answers later.
+  const store: ShieldStore = { hit: async (key, window) => memory.hit(key, window) };
+  const [one, two] = [1, 2].map(() => createShield({ limit: 2, windowMs: 60_000, store }));
+  expect((await one(from("10.0.0.1"), next)).headers.get("ratelimit-remaining")).toBe("1");
+  expect((await two(from("10.0.0.1"), next)).headers.get("ratelimit-remaining")).toBe("0");
+  expect((await one(from("10.0.0.1"), next)).status).toBe(429);
+  expect((await two(from("10.0.0.1"), next)).status).toBe(429);
+});
+
+it.each([
+  { limit: 0, windowMs: 60_000 },
+  { limit: 1.5, windowMs: 60_000 },
+  { limit: 100, windowMs: 60 },
+  { limit: 100, windowMs: 1000.5 },
+])("rejects $limit requests in $windowMs ms", (window) => {
+  expect(() => createShield(window)).toThrow(
+    expect.objectContaining({ code: SHIELD_INVALID_CONFIG }),
+  );
+});
+
 it("answers 429 through a vibe.js server", async () => {
   const app = await VibeFactory.create(AppModule, {
     logger: new JsonLogger({ level: "silent" }),
@@ -126,8 +148,4 @@ it("answers 429 through a vibe.js server", async () => {
   expect(blocked.headers.get("content-type")).toContain("application/problem+json");
   expect(await blocked.json()).toMatchObject({ code: SHIELD_RATE_LIMITED });
   await app.close();
-});
-
-it("re-exports the configuration error", () => {
-  expect(new ShieldError(SHIELD_INVALID_CONFIG, "bad").name).toBe("ShieldError");
 });

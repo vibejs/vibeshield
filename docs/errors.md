@@ -6,7 +6,8 @@ These codes belong to `@usevibejs/shield`. The `VIBE` codes belong to vibe.js.
 
 An option is wrong. `createShield()` throws, so the app does not start. The message names the option.
 
-- `limit` and `windowMs` are whole numbers, at least 1.
+- `limit` is a whole number, at least 1.
+- `windowMs` is a whole number of milliseconds, at least 1000. A minute is `60_000`.
 
 ## `SHIELD_RATE_LIMITED`
 

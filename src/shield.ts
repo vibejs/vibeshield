@@ -1,7 +1,7 @@
 import { clientOf, connectionKey } from "./client.ts";
-import { SHIELD_RATE_LIMITED } from "./errors.ts";
+import { SHIELD_INVALID_CONFIG, SHIELD_RATE_LIMITED, ShieldError } from "./errors.ts";
 import { securityHeaders, type SecurityHeaderOptions } from "./headers.ts";
-import { createMemoryWindow } from "./window.ts";
+import { createMemoryStore, type ShieldStore, type ShieldWindow } from "./store.ts";
 
 /** Fetch middleware. Structurally the same as a vibe.js server middleware. */
 export type ShieldMiddleware = (
@@ -9,21 +9,30 @@ export type ShieldMiddleware = (
   next: (req?: Request) => Promise<Response>,
 ) => Promise<Response>;
 
-export interface ShieldOptions {
-  /** Requests allowed inside the sliding window. */
-  readonly limit: number;
-  /** Window length in milliseconds. */
-  readonly windowMs: number;
+export interface ShieldOptions extends ShieldWindow {
   /**
    * Who sent the request; `undefined` does not limit it. The default is the address of the
    * connection. A call inside the process has none. Behind a proxy, read the address that your
    * proxy sets. An IPv6 address counts as its /64 network.
    */
   readonly key?: (req: Request) => string | undefined;
+  /** Where the requests are counted. The default is the memory of this process. */
+  readonly store?: ShieldStore;
   /** Security headers added to every response. `false` adds none. */
   readonly headers?: SecurityHeaderOptions | false;
-  /** Clock for tests. Defaults to `Date.now`. */
-  readonly now?: () => number;
+}
+
+function assertWindow({ limit, windowMs }: ShieldWindow): void {
+  if (!Number.isInteger(limit) || limit < 1) {
+    throw new ShieldError(SHIELD_INVALID_CONFIG, "limit must be a whole number of at least 1.");
+  }
+  // A smaller number is a window in seconds.
+  if (!Number.isInteger(windowMs) || windowMs < 1000) {
+    throw new ShieldError(
+      SHIELD_INVALID_CONFIG,
+      "windowMs must be a whole number of milliseconds, at least 1000.",
+    );
+  }
 }
 
 function applyHeaders(
@@ -37,8 +46,8 @@ function applyHeaders(
   }
 }
 
-function limited(decision: { retryAfterMs: number; limit: number }): Response {
-  const retryAfter = Math.max(1, Math.ceil(decision.retryAfterMs / 1000));
+function limited(limit: number, retryAfterMs: number): Response {
+  const retryAfter = Math.max(1, Math.ceil(retryAfterMs / 1000));
   const body = {
     type: "about:blank",
     title: "Too Many Requests",
@@ -51,35 +60,34 @@ function limited(decision: { retryAfterMs: number; limit: number }): Response {
     headers: {
       "content-type": "application/problem+json",
       "retry-after": String(retryAfter),
-      "ratelimit-limit": String(decision.limit),
+      "ratelimit-limit": String(limit),
       "ratelimit-remaining": "0",
     },
   });
 }
 
 /**
- * Sliding-window rate limit and security headers. The limiter is memory-only and
- * does not know about authentication.
+ * Sliding-window rate limit and security headers. The limiter does not know about authentication.
  */
 export function createShield(options: ShieldOptions): ShieldMiddleware {
-  const window = createMemoryWindow({ limit: options.limit, windowMs: options.windowMs });
-  const key = options.key ?? connectionKey();
-  const now = options.now ?? Date.now;
+  const { limit, windowMs, key = connectionKey(), store = createMemoryStore() } = options;
+  assertWindow(options);
   const headers = options.headers === false ? {} : securityHeaders(options.headers);
   return async (req, next) => {
     const client = key(req);
-    const decision = client === undefined ? undefined : window.hit(clientOf(client), now());
-    if (decision && !decision.allowed) {
-      const response = limited(decision);
+    const hit =
+      client === undefined ? undefined : await store.hit(clientOf(client), { limit, windowMs });
+    if (hit && !hit.allowed) {
+      const response = limited(limit, hit.retryAfterMs);
       applyHeaders(response.headers, headers, false);
       return response;
     }
     const response = await next();
     const copy = new Response(response.body, response);
     applyHeaders(copy.headers, headers, true);
-    if (decision) {
-      copy.headers.set("ratelimit-limit", String(decision.limit));
-      copy.headers.set("ratelimit-remaining", String(decision.remaining));
+    if (hit) {
+      copy.headers.set("ratelimit-limit", String(limit));
+      copy.headers.set("ratelimit-remaining", String(hit.remaining));
     }
     return copy;
   };

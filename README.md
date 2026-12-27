@@ -24,6 +24,8 @@ import { createShield } from "@usevibejs/shield";
 const shield = createShield({ limit: 100, windowMs: 60_000 });
 ```
 
+Each instance of the app counts in its own memory. Pass a `store` to share the limits; [docs/redis.md](docs/redis.md) has one for Redis.
+
 ## Error codes
 
 See [docs/errors.md](docs/errors.md).
