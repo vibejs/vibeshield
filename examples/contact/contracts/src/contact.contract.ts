@@ -1,0 +1,12 @@
+import { defineContract, get, post } from "@usevibejs/contract";
+import * as v from "valibot";
+
+const text = v.pipe(v.string(), v.trim(), v.minLength(1));
+
+export const contactContract = defineContract("/contact", {
+  topics: get("/topics", { response: v.array(v.string()) }),
+  send: post("/", {
+    body: v.object({ topic: text, text }),
+    response: v.object({ sent: v.literal(true) }),
+  }),
+});
