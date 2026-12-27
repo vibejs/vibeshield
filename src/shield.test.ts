@@ -115,6 +115,27 @@ it("counts the address of the connection, and warns when a proxy may be in front
   await app.close();
 });
 
+it("gives paths a limit of their own, or none", async () => {
+  const shield = createShield({
+    limit: 1,
+    windowMs: 60_000,
+    paths: { "/api/auth/*": { limit: 2, windowMs: 60_000 }, "/health": false },
+  });
+  const send = (path: string) =>
+    shield(Object.assign(new Request(`http://localhost${path}`), { ip: "10.0.0.1" }), next);
+  const statuses = async (...paths: string[]) => {
+    const found: number[] = [];
+    for (const path of paths) found.push((await send(path)).status);
+    return found;
+  };
+  expect(await statuses("/a", "/b")).toEqual([200, 429]);
+  expect(await statuses("/api/auth/x", "/api/auth/y", "/api/auth/z")).toEqual([200, 200, 429]);
+  expect(await statuses("/health", "/health", "/health")).toEqual([200, 200, 200]);
+  const health = await send("/health");
+  expect(health.headers.get("ratelimit-limit")).toBeNull();
+  expect(health.headers.get("x-content-type-options")).toBe("nosniff");
+});
+
 it("shares a limit between instances that share a store", async () => {
   const memory = createMemoryStore();
   // A store on the network answers later.
@@ -132,9 +153,10 @@ it.each([
   { limit: 100, windowMs: 60 },
   { limit: 100, windowMs: 1000.5 },
 ])("rejects $limit requests in $windowMs ms", (window) => {
-  expect(() => createShield(window)).toThrow(
-    expect.objectContaining({ code: SHIELD_INVALID_CONFIG }),
-  );
+  const invalid = expect.objectContaining({ code: SHIELD_INVALID_CONFIG });
+  expect(() => createShield(window)).toThrow(invalid);
+  const paths = { "/api/*": window };
+  expect(() => createShield({ limit: 1, windowMs: 1000, paths })).toThrow(invalid);
 });
 
 it("answers 429 through a vibe.js server", async () => {

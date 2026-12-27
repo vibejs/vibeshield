@@ -1,6 +1,7 @@
 import { clientOf, connectionKey } from "./client.ts";
-import { SHIELD_INVALID_CONFIG, SHIELD_RATE_LIMITED, ShieldError } from "./errors.ts";
+import { SHIELD_RATE_LIMITED } from "./errors.ts";
 import { securityHeaders, type SecurityHeaderOptions } from "./headers.ts";
+import { createLimits, type ShieldPaths } from "./paths.ts";
 import { createMemoryStore, type ShieldStore, type ShieldWindow } from "./store.ts";
 
 /** Fetch middleware. Structurally the same as a vibe.js server middleware. */
@@ -9,7 +10,13 @@ export type ShieldMiddleware = (
   next: (req?: Request) => Promise<Response>,
 ) => Promise<Response>;
 
+/** `limit` and `windowMs` count all requests of a client together, except those of `paths`. */
 export interface ShieldOptions extends ShieldWindow {
+  /**
+   * Paths with a limit of their own, or `false` for none. `/api/auth/*` is `/api/auth` and
+   * everything below it. The most specific path counts.
+   */
+  readonly paths?: ShieldPaths;
   /**
    * Who sent the request; `undefined` does not limit it. The default is the address of the
    * connection. A call inside the process has none. Behind a proxy, read the address that your
@@ -20,19 +27,6 @@ export interface ShieldOptions extends ShieldWindow {
   readonly store?: ShieldStore;
   /** Security headers added to every response. `false` adds none. */
   readonly headers?: SecurityHeaderOptions | false;
-}
-
-function assertWindow({ limit, windowMs }: ShieldWindow): void {
-  if (!Number.isInteger(limit) || limit < 1) {
-    throw new ShieldError(SHIELD_INVALID_CONFIG, "limit must be a whole number of at least 1.");
-  }
-  // A smaller number is a window in seconds.
-  if (!Number.isInteger(windowMs) || windowMs < 1000) {
-    throw new ShieldError(
-      SHIELD_INVALID_CONFIG,
-      "windowMs must be a whole number of milliseconds, at least 1000.",
-    );
-  }
 }
 
 function applyHeaders(
@@ -71,14 +65,15 @@ function limited(limit: number, retryAfterMs: number): Response {
  */
 export function createShield(options: ShieldOptions): ShieldMiddleware {
   const { limit, windowMs, key = connectionKey(), store = createMemoryStore() } = options;
-  assertWindow(options);
+  const limitOf = createLimits({ "/*": { limit, windowMs }, ...options.paths });
   const headers = options.headers === false ? {} : securityHeaders(options.headers);
   return async (req, next) => {
-    const client = key(req);
+    const { path, window } = limitOf(new URL(req.url).pathname);
+    const client = window ? key(req) : undefined;
     const hit =
-      client === undefined ? undefined : await store.hit(clientOf(client), { limit, windowMs });
+      window && client !== undefined && (await store.hit(`${path} ${clientOf(client)}`, window));
     if (hit && !hit.allowed) {
-      const response = limited(limit, hit.retryAfterMs);
+      const response = limited(window.limit, hit.retryAfterMs);
       applyHeaders(response.headers, headers, false);
       return response;
     }
@@ -86,7 +81,7 @@ export function createShield(options: ShieldOptions): ShieldMiddleware {
     const copy = new Response(response.body, response);
     applyHeaders(copy.headers, headers, true);
     if (hit) {
-      copy.headers.set("ratelimit-limit", String(limit));
+      copy.headers.set("ratelimit-limit", String(window.limit));
       copy.headers.set("ratelimit-remaining", String(hit.remaining));
     }
     return copy;

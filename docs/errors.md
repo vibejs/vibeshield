@@ -8,13 +8,14 @@ An option is wrong. `createShield()` throws, so the app does not start. The mess
 
 - `limit` is a whole number, at least 1.
 - `windowMs` is a whole number of milliseconds, at least 1000. A minute is `60_000`.
+- A path in `paths` starts with a slash and has `/*` only at the end.
 
 ## `SHIELD_RATE_LIMITED`
 
 The client sent more requests than the limit allows. It gets status 429, and the header `retry-after` with the seconds to wait.
 
 - In the UI, check for `error.status === 429` and ask the user to try again later.
-- When it happens in normal use, raise `limit`: a page counts one request for each call to the API.
+- When it happens in normal use, raise `limit`, or give the busy path a limit of its own in `paths`.
 - When all visitors get it at once, they share one limit. See `SHIELD_PROXY_ADDRESS`.
 
 ## `SHIELD_PROXY_ADDRESS`

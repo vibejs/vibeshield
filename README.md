@@ -21,8 +21,17 @@ Behind a proxy every connection has the address of the proxy. Pass a `key` that 
 ```ts
 import { createShield } from "@usevibejs/shield";
 
-const shield = createShield({ limit: 100, windowMs: 60_000 });
+const shield = createShield({
+  limit: 100,
+  windowMs: 60_000,
+  paths: {
+    "/api/auth/*": { limit: 10, windowMs: 60_000 },
+    "/api/health": false,
+  },
+});
 ```
+
+A client can send 100 requests in a minute. Paths in `paths` do not count towards that: they have a limit of their own, or none with `false`. `/api/auth/*` is `/api/auth` and everything below it. The most specific path counts. Write the whole path of the URL, with the `basePath` of the app.
 
 Each instance of the app counts in its own memory. Pass a `store` to share the limits; [docs/redis.md](docs/redis.md) has one for Redis.
 
