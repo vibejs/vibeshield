@@ -1,8 +1,8 @@
 import { SHIELD_NO_ADDRESS, SHIELD_PROXY_ADDRESS } from "./errors.ts";
 
 /**
- * The default key: the address of the connection, which the vibe.js server puts on `req.ip`. Never
- * `x-forwarded-for`: without a trusted proxy the client writes it and picks its own limit.
+ * The default key: the address that the vibe.js server puts on `req.ip`. It is the one of the
+ * connection, or of the client behind a proxy in `trustProxy`.
  */
 export function connectionKey(): (req: Request) => string | undefined {
   const warned = new Set<string>();
@@ -23,10 +23,11 @@ export function connectionKey(): (req: Request) => string | undefined {
       }
       return undefined;
     }
-    if (req.headers.has("x-forwarded-for")) {
+    // With `trustProxy` the address is one of the header. A proxy does not write its own there.
+    if (req.headers.get("x-forwarded-for")?.includes(ip) === false) {
       warn(
         SHIELD_PROXY_ADDRESS,
-        `A request has x-forwarded-for, but the rate limit counts ${ip}, the address of the connection. If that is your proxy, all visitors share one limit: pass a key that reads the address your proxy sets.`,
+        `A request has x-forwarded-for, but the rate limit counts ${ip}, the address of the connection. If that is your proxy, all visitors share one limit: name it in trustProxy of the app options.`,
       );
     }
     return ip;
@@ -38,9 +39,11 @@ export function connectionKey(): (req: Request) => string | undefined {
  * each request, so the network counts.
  */
 export function clientOf(key: string): string {
-  const ipv4 = /^::ffff:([\d.]+)$/.exec(key);
+  // Some proxies add the port of the client.
+  const ipv4 = /^(?:::ffff:)?(\d+(?:\.\d+){3})(?::\d+)?$/.exec(key);
   if (ipv4) return ipv4[1];
-  const ipv6 = URL.parse(`http://[${key}]`)?.hostname.slice(1, -1);
+  const host = key.startsWith("[") ? key : `[${key}]`;
+  const ipv6 = URL.parse(`http://${host}`)?.hostname.slice(1, -1);
   if (ipv6 === undefined) return key;
   const [head, tail = []] = ipv6.split("::").map((part) => part.split(":").filter(Boolean));
   const zeros = Array<string>(8 - head.length - tail.length).fill("0");

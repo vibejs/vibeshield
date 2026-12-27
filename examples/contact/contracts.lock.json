@@ -1,0 +1,51 @@
+{
+  "GET /api/contact/topics": {
+    "access": "public",
+    "response": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "status": 200
+  },
+  "POST /api/contact": {
+    "access": "public",
+    "body": {
+      "properties": {
+        "text": {
+          "minLength": 1,
+          "type": "string",
+          "x-rules": [
+            "trim"
+          ]
+        },
+        "topic": {
+          "minLength": 1,
+          "type": "string",
+          "x-rules": [
+            "trim"
+          ]
+        }
+      },
+      "required": [
+        "text",
+        "topic"
+      ],
+      "type": "object"
+    },
+    "invalidates": [],
+    "response": {
+      "properties": {
+        "sent": {
+          "const": true
+        }
+      },
+      "required": [
+        "sent"
+      ],
+      "type": "object"
+    },
+    "status": 200
+  }
+}

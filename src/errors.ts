@@ -10,7 +10,7 @@ export class ShieldError extends Error {
   readonly code: string;
 
   constructor(code: string, message: string) {
-    super(message);
+    super(`[${code}] ${message}`);
     this.code = code;
   }
 }

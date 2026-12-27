@@ -51,9 +51,13 @@ A client can send `limit` requests in any `windowMs` milliseconds. The next one 
 
 `paths` gives a path a limit of its own, or none with `false`. The requests to it do not count towards `limit`. `/api/auth/*` is `/api/auth` and everything below it. The most specific path counts. Write the whole path of the URL, with the `basePath` of the app.
 
-A client is the address of a connection. An IPv6 address counts as its /64 network. A call inside the process, such as `app.request()`, has no address and is not limited.
+With `static` the app also sends the files of the UI, and each one counts. Give them a limit of their own when a page loads many, such as `"/assets/*": { limit: 1000, windowMs: 60_000 }`.
 
-Behind a proxy every connection has the address of the proxy. Pass a `key` that reads the address your proxy sets, such as `(req) => req.headers.get("x-real-ip") ?? "no proxy"`. Never trust the first entry of `x-forwarded-for`: the client can write it. A `key` that returns `undefined` does not limit the request.
+A client is the address of a connection. An IPv6 address counts as its /64 network. The API calls of a page that the server renders count for the visitor of the page. A call inside the process, such as `app.request()`, has no address and is not limited.
+
+Behind a proxy every connection has the address of the proxy, so all visitors share one limit. Name the proxy in `trustProxy` of the app options, such as `trustProxy: ["10.0.0.2"]`. The shield then counts the address that the proxy adds to `x-forwarded-for`.
+
+Pass a `key` to count something else. A `key` that returns `undefined` does not limit the request.
 
 Each instance of the app counts in its own memory. Pass a `store` to share the limits; [docs/redis.md](docs/redis.md) has one for Redis.
 
@@ -93,7 +97,7 @@ When another server sends the pages, `securityHeaders(options)` returns the head
 
 ## Error codes
 
-[docs/errors.md](docs/errors.md) says how to fix each one.
+[docs/errors.md](docs/errors.md) says how to fix each one. So does `vibejs explain <code>`.
 
 ## Local development
 

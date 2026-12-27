@@ -4,8 +4,10 @@ import * as v from "valibot";
 const text = v.pipe(v.string(), v.trim(), v.minLength(1));
 
 export const contactContract = defineContract("/contact", {
-  topics: get("/topics", { response: v.array(v.string()) }),
+  topics: get("/topics", { access: "public", response: v.array(v.string()) }),
   send: post("/", {
+    access: "public",
+    invalidates: [],
     body: v.object({ topic: text, text }),
     response: v.object({ sent: v.literal(true) }),
   }),

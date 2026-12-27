@@ -20,14 +20,14 @@ The client sent more requests than the limit allows. It gets status 429, and the
 
 ## `SHIELD_PROXY_ADDRESS`
 
-A warning, printed once. A request has the header `x-forwarded-for`, but the rate limit counts the address of the connection.
+A request has the header `x-forwarded-for`, but the rate limit counts the address of the connection. The shield prints this warning once.
 
-- Behind a proxy, pass a `key` that reads the address your proxy sets, such as `(req) => req.headers.get("x-real-ip") ?? "no proxy"`. Without it, all visitors share the limit of the proxy.
+- Behind a proxy, name it in `trustProxy` of the app options, such as `trustProxy: ["10.0.0.2"]`. Without it, all visitors share the limit of the proxy.
 - Without a proxy, ignore the warning: a client wrote the header itself.
 
 ## `SHIELD_NO_ADDRESS`
 
-A warning, printed once. A request has no client address, so the rate limit did not count it.
+A request has no client address, so the rate limit did not count it. The shield prints this warning once.
 
 - When another server calls `app.fetch`, pass a `key` that reads the address that this server gives you.
 - When your own code calls the app with a full URL, ignore the warning. A call inside the process is not limited.

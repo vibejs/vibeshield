@@ -37,10 +37,12 @@ try {
   const { headers } = answers[3];
   ok(Number(headers.get("retry-after")) > 0);
   equal(headers.get("access-control-allow-origin"), origin);
-  ok(headers.get("content-security-policy")?.includes("default-src 'self'"));
   const topics = await fetch(new URL("/api/contact/topics", url));
   equal(topics.status, 200);
   equal(topics.headers.get("ratelimit-limit"), null);
+  const page = await fetch(url);
+  ok((await page.text()).includes('<div id="app">'));
+  ok(page.headers.get("content-security-policy")?.includes("default-src 'self'"));
 } finally {
   server.kill();
   await exited;
