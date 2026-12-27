@@ -35,6 +35,40 @@ A client can send 100 requests in a minute. Paths in `paths` do not count toward
 
 Each instance of the app counts in its own memory. Pass a `store` to share the limits; [docs/redis.md](docs/redis.md) has one for Redis.
 
+## Security headers
+
+The shield adds these headers to every response that does not have them:
+
+| Header                      | Default                                                                                                             | Option                    |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `content-security-policy`   | `default-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; base-uri 'self'; frame-ancestors 'none'` | `contentSecurityPolicy`   |
+| `strict-transport-security` | `max-age=15552000`                                                                                                  | `strictTransportSecurity` |
+| `x-frame-options`           | `DENY`                                                                                                              | `frameOptions`            |
+| `x-content-type-options`    | `nosniff`                                                                                                           | `contentTypeOptions`      |
+| `referrer-policy`           | `no-referrer`                                                                                                       | `referrerPolicy`          |
+| `permissions-policy`        | `camera=(), microphone=(), geolocation=()`                                                                          | `permissionsPolicy`       |
+
+Pass `headers` to change them. A string replaces a header and `false` drops it. `contentSecurityPolicy` takes directives: each one joins the default policy, or replaces its directive of that name. Stripe.js needs these:
+
+```ts
+const shield = createShield({
+  limit: 100,
+  windowMs: 60_000,
+  headers: {
+    contentSecurityPolicy: {
+      "script-src": "'self' https://js.stripe.com https://*.js.stripe.com",
+      "frame-src": "https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com",
+      "connect-src": "'self' https://api.stripe.com",
+    },
+    reportOnly: true,
+  },
+});
+```
+
+The policy blocks inline scripts, `<style>` elements and everything from another origin. With `reportOnly: true` the browser prints what the policy would block to its console, and blocks nothing. Start with it, open the pages of the built app, add what they need, then remove it. The pages of `vibejs dev` do not have these headers.
+
+When another server sends the pages, `securityHeaders(options)` returns the headers as an object.
+
 ## Error codes
 
 See [docs/errors.md](docs/errors.md).
