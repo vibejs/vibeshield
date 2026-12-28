@@ -34,7 +34,7 @@ async function send() {
           <option v-for="name in topics" :key="name">{{ name }}</option>
         </select>
       </label>
-      <label>Message <textarea v-model="text" required /></label>
+      <label>Message <textarea v-model="text" maxlength="2000" required /></label>
       <button>Send</button>
     </form>
     <p role="status">{{ answer }}</p>

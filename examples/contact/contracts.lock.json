@@ -14,6 +14,7 @@
     "body": {
       "properties": {
         "text": {
+          "maxLength": 2000,
           "minLength": 1,
           "type": "string",
           "x-rules": [
@@ -21,6 +22,7 @@
           ]
         },
         "topic": {
+          "maxLength": 2000,
           "minLength": 1,
           "type": "string",
           "x-rules": [
