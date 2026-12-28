@@ -1,6 +1,8 @@
+import { clientOf, connectionKey } from "./client.ts";
 import { SHIELD_RATE_LIMITED } from "./errors.ts";
 import { securityHeaders, type SecurityHeaderOptions } from "./headers.ts";
-import { createMemoryWindow } from "./window.ts";
+import { createLimits, type ShieldPaths } from "./paths.ts";
+import { createMemoryStore, type ShieldStore, type ShieldWindow } from "./store.ts";
 
 /** Fetch middleware. Structurally the same as a vibe.js server middleware. */
 export type ShieldMiddleware = (
@@ -8,26 +10,23 @@ export type ShieldMiddleware = (
   next: (req?: Request) => Promise<Response>,
 ) => Promise<Response>;
 
-export interface ShieldOptions {
-  /** Requests allowed inside the sliding window. */
-  readonly limit: number;
-  /** Window length in milliseconds. */
-  readonly windowMs: number;
+/** `limit` and `windowMs` count all requests of a client together, except those of `paths`. */
+export interface ShieldOptions extends ShieldWindow {
   /**
-   * Bucket key. The default is the socket address that srvx (the vibe.js server) puts on
-   * `req.ip`, or `anonymous`. Behind a proxy, pass a key that reads the address your proxy sets.
+   * Paths with a limit of their own, or `false` for none. `/api/auth/*` is `/api/auth` and
+   * everything below it. The most specific path counts.
    */
-  readonly key?: (req: Request) => string;
+  readonly paths?: ShieldPaths;
+  /**
+   * Who sent the request; `undefined` does not limit it. The default is the address of the
+   * connection. A call inside the process has none. Behind a proxy, read the address that your
+   * proxy sets. An IPv6 address counts as its /64 network.
+   */
+  readonly key?: (req: Request) => string | undefined;
+  /** Where the requests are counted. The default is the memory of this process. */
+  readonly store?: ShieldStore;
   /** Security headers added to every response. `false` adds none. */
   readonly headers?: SecurityHeaderOptions | false;
-  /** Clock for tests. Defaults to `Date.now`. */
-  readonly now?: () => number;
-}
-
-// Never `x-forwarded-for`: without a trusted proxy the client writes it and picks its own bucket.
-function defaultKey(req: Request): string {
-  const ip = (req as { ip?: unknown }).ip;
-  return typeof ip === "string" && ip !== "" ? ip : "anonymous";
 }
 
 function applyHeaders(
@@ -41,8 +40,8 @@ function applyHeaders(
   }
 }
 
-function limited(decision: { retryAfterMs: number; limit: number }): Response {
-  const retryAfter = Math.max(1, Math.ceil(decision.retryAfterMs / 1000));
+function limited(limit: number, retryAfterMs: number): Response {
+  const retryAfter = Math.max(1, Math.ceil(retryAfterMs / 1000));
   const body = {
     type: "about:blank",
     title: "Too Many Requests",
@@ -55,33 +54,36 @@ function limited(decision: { retryAfterMs: number; limit: number }): Response {
     headers: {
       "content-type": "application/problem+json",
       "retry-after": String(retryAfter),
-      "ratelimit-limit": String(decision.limit),
+      "ratelimit-limit": String(limit),
       "ratelimit-remaining": "0",
     },
   });
 }
 
 /**
- * Sliding-window rate limit and security headers. The limiter is memory-only and
- * does not know about authentication.
+ * Sliding-window rate limit and security headers. The limiter does not know about authentication.
  */
 export function createShield(options: ShieldOptions): ShieldMiddleware {
-  const window = createMemoryWindow({ limit: options.limit, windowMs: options.windowMs });
-  const keyFn = options.key ?? defaultKey;
-  const now = options.now ?? Date.now;
+  const { limit, windowMs, key = connectionKey(), store = createMemoryStore() } = options;
+  const limitOf = createLimits({ "/*": { limit, windowMs }, ...options.paths });
   const headers = options.headers === false ? {} : securityHeaders(options.headers);
   return async (req, next) => {
-    const decision = window.hit(keyFn(req), now());
-    if (!decision.allowed) {
-      const response = limited(decision);
+    const { path, window } = limitOf(new URL(req.url).pathname);
+    const client = window ? key(req) : undefined;
+    const hit =
+      window && client !== undefined && (await store.hit(`${path} ${clientOf(client)}`, window));
+    if (hit && !hit.allowed) {
+      const response = limited(window.limit, hit.retryAfterMs);
       applyHeaders(response.headers, headers, false);
       return response;
     }
     const response = await next();
     const copy = new Response(response.body, response);
     applyHeaders(copy.headers, headers, true);
-    copy.headers.set("ratelimit-limit", String(decision.limit));
-    copy.headers.set("ratelimit-remaining", String(decision.remaining));
+    if (hit) {
+      copy.headers.set("ratelimit-limit", String(window.limit));
+      copy.headers.set("ratelimit-remaining", String(hit.remaining));
+    }
     return copy;
   };
 }

@@ -12,17 +12,88 @@ pnpm add @usevibejs/shield
 
 ## Quick start
 
-`createShield` is fetch middleware. It counts requests in a memory sliding window and sets security headers. It does not know who the user is. Pass `key` to choose the bucket. The default key is the socket address srvx sets on `req.ip`; without it, every request shares one `anonymous` bucket. Behind a proxy, every request comes from the proxy's address, so pass a `key` that reads the client address your proxy sets. Never trust the leftmost `x-forwarded-for` entry: the client writes it. A full window answers 429 with code `SHIELD_RATE_LIMITED`.
+Add `createShield()` to the middleware of the app. This is the root module of [examples/contact](https://github.com/vibejs/vibeshield/tree/main/examples/contact), a small app with a contact form:
 
 ```ts
+// server/src/app.module.ts
+import { cors, Module, type AppOptions } from "@usevibejs/server";
 import { createShield } from "@usevibejs/shield";
+import { ContactModule } from "./contact/contact.module.ts";
 
-const shield = createShield({ limit: 100, windowMs: 60_000 });
+@Module({ imports: [ContactModule] })
+export class AppModule {}
+
+export const appOptions: AppOptions = {
+  basePath: "/api",
+  middleware: [
+    cors({ origin: ["https://shop.example"], exposeHeaders: ["retry-after"] }),
+    createShield({
+      limit: 100,
+      windowMs: 60_000,
+      paths: {
+        "/api/contact": { limit: 3, windowMs: 60_000 },
+        "/api/contact/topics": false,
+      },
+    }),
+  ],
+};
 ```
+
+The order matters:
+
+1. `cors()`, when other origins call the API. It comes first, so that their pages can read the answers of the shield.
+2. `createShield()`.
+3. Everything that costs time, such as `createAuthMiddleware(auth)` of `@usevibejs/auth`. The shield then also limits the sign-in.
+
+## Limits
+
+A client can send `limit` requests in any `windowMs` milliseconds. The next one gets status 429 with the code `SHIELD_RATE_LIMITED` and the header `retry-after`. With the typed client, check for `error.status === 429`.
+
+`paths` gives a path a limit of its own, or none with `false`. The requests to it do not count towards `limit`. `/api/auth/*` is `/api/auth` and everything below it. The most specific path counts. Write the whole path of the URL, with the `basePath` of the app.
+
+A client is the address of a connection. An IPv6 address counts as its /64 network. A call inside the process, such as `app.request()`, has no address and is not limited.
+
+Behind a proxy every connection has the address of the proxy. Pass a `key` that reads the address your proxy sets, such as `(req) => req.headers.get("x-real-ip") ?? "no proxy"`. Never trust the first entry of `x-forwarded-for`: the client can write it. A `key` that returns `undefined` does not limit the request.
+
+Each instance of the app counts in its own memory. Pass a `store` to share the limits; [docs/redis.md](docs/redis.md) has one for Redis.
+
+## Security headers
+
+The shield adds these headers to every response that does not have them:
+
+| Header                      | Default                                                                                                             | Option                    |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `content-security-policy`   | `default-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; base-uri 'self'; frame-ancestors 'none'` | `contentSecurityPolicy`   |
+| `strict-transport-security` | `max-age=15552000`                                                                                                  | `strictTransportSecurity` |
+| `x-frame-options`           | `DENY`                                                                                                              | `frameOptions`            |
+| `x-content-type-options`    | `nosniff`                                                                                                           | `contentTypeOptions`      |
+| `referrer-policy`           | `no-referrer`                                                                                                       | `referrerPolicy`          |
+| `permissions-policy`        | `camera=(), microphone=(), geolocation=()`                                                                          | `permissionsPolicy`       |
+
+Pass `headers` to change them. A string replaces a header and `false` drops it. `contentSecurityPolicy` takes directives: each one joins the default policy, or replaces its directive of that name. Stripe.js needs these:
+
+```js
+createShield({
+  limit: 100,
+  windowMs: 60_000,
+  headers: {
+    contentSecurityPolicy: {
+      "script-src": "'self' https://js.stripe.com https://*.js.stripe.com",
+      "frame-src": "https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com",
+      "connect-src": "'self' https://api.stripe.com",
+    },
+    reportOnly: true,
+  },
+});
+```
+
+The policy blocks inline scripts, `<style>` elements and everything from another origin. With `reportOnly: true` the browser prints what the policy would block to its console, and blocks nothing. Start with it, open the pages of the built app, add what they need, then remove it. The pages of `vibejs dev` do not have these headers.
+
+When another server sends the pages, `securityHeaders(options)` returns the headers as an object.
 
 ## Error codes
 
-See [docs/errors.md](docs/errors.md).
+[docs/errors.md](docs/errors.md) says how to fix each one.
 
 ## Local development
 

@@ -20,4 +20,5 @@ jobs:
           install: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      - run: pnpm examples:check
       - run: git diff --exit-code

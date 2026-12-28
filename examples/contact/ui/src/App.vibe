@@ -1,0 +1,42 @@
+<script setup lang="ts">
+import { inject, ref, useAsync } from "@usevibejs/ui";
+import { API } from "./api.ts";
+
+const api = inject(API)!;
+const { data: topics } = useAsync((signal) => api.contact.topics(undefined, { signal }));
+const topic = ref("");
+const text = ref("");
+const answer = ref("");
+
+async function send() {
+  const sent = await api.contact.send({ body: { topic: topic.value, text: text.value } });
+  if (sent.ok) {
+    answer.value = "Thank you for your message.";
+    text.value = "";
+  } else if (sent.error.status === 429) {
+    const seconds = sent.response?.headers.get("retry-after");
+    answer.value = `Too many messages. Try again in ${seconds} seconds.`;
+  } else {
+    answer.value = sent.error.code;
+  }
+}
+</script>
+
+<template>
+  <main>
+    <h1>Contact</h1>
+    <p v-if="topics && !topics.ok" role="alert">{{ topics.error.code }}</p>
+    <form v-else @submit.prevent="send">
+      <label>
+        Topic
+        <select v-model="topic" required>
+          <option value="" disabled>Choose one</option>
+          <option v-for="name in topics?.ok ? topics.data : []" :key="name">{{ name }}</option>
+        </select>
+      </label>
+      <label>Message <textarea v-model="text" required /></label>
+      <button>Send</button>
+    </form>
+    <p role="status">{{ answer }}</p>
+  </main>
+</template>

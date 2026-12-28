@@ -6,3 +6,10 @@ coverage/
 *.tsbuildinfo
 *.tgz
 .vitest/
+.vibejs/
+# `vibejs dev` writes these.
+/examples/contact/.agents/
+/examples/contact/.claude/
+/examples/contact/.mcp.json
+/examples/contact/AGENTS.md
+/examples/contact/CLAUDE.md
